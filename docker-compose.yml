@@ -1,0 +1,82 @@
+# OpenWatch collector: reads Docker (through socket proxies, never the socket itself), your services and the host's
+# disk, and serves the result as JSON under /v1 for the OpenWatch app.
+#   cp .env.example .env && ./scripts/init-env.sh   # makes the tokens
+#   docker compose up -d
+name: openwatch
+
+services:
+  # Read-only view of Docker: lists containers and images, reads stats. Cannot change anything.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      SYSTEM: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [internal]
+
+  # The only proxy that may change anything: POST on images (`docker image prune`). Used only for a request that
+  # carries OPS_ADMIN_TOKEN. Leave OPS_ADMIN_TOKEN empty to make the collector read-only.
+  docker-admin-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    environment:
+      IMAGES: "1"
+      POST: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [internal]
+
+  collector:
+    image: ${OPENWATCH_IMAGE:-openwatch-collector:local}
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: "9200"
+      OPS_TOKEN: ${OPS_TOKEN:?run scripts/init-env.sh, or set OPS_TOKEN (16+ characters) in .env}
+      OPS_ADMIN_TOKEN: ${OPS_ADMIN_TOKEN:-}
+      DOCKER_URL: http://docker-proxy:2375
+      DOCKER_ADMIN_URL: ${OPS_ADMIN_TOKEN:+http://docker-admin-proxy:2375}
+      # Optional: name=url pairs whose /api/health is called from here (a service on this Docker network).
+      SERVICES: ${SERVICES:-}
+      # Optional: addresses checked from the outside every minute (status, latency, certificate expiry).
+      EXTERNAL_CHECKS: ${EXTERNAL_CHECKS:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      DISK_ALERT_PERCENT: ${DISK_ALERT_PERCENT:-80}
+      # Optional sources. Leave empty to turn each off (see docs/OPTIONAL-SOURCES.md).
+      RABBITMQ_URL: ${RABBITMQ_URL:-}
+      RABBITMQ_USER: ${RABBITMQ_USER:-}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-}
+      RABBITMQ_QUEUE_PREFIX: ${RABBITMQ_QUEUE_PREFIX:-}
+      POSTGRES_URL: ${POSTGRES_URL:-}
+      # A file from the host: the disk that holds it is the disk that is measured (no need to mount the whole root).
+      DISK_PATH: /host-disk
+      MEMINFO_PATH: /host-meminfo
+      STATE_PATH: /data/state.json
+      SCAN_PATHS: ${SCAN_PATHS:-/opt=/host-opt,/var/log=/host-log}
+    volumes:
+      - ow-data:/data
+      # Read-only host views. The collector runs as an unprivileged user, so files with mode 600 stay unreadable.
+      - /etc/hostname:/host-disk:ro
+      - /proc/meminfo:/host-meminfo:ro
+      - ${SCAN_OPT:-/opt}:/host-opt:ro
+      - /var/log:/host-log:ro
+    # Bound to this machine only. Put HTTPS in front before you open it to the network (see README, "Reach it").
+    ports:
+      - "${OPENWATCH_BIND:-127.0.0.1}:${OPENWATCH_PORT:-9200}:9200"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9200/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    depends_on: [docker-proxy]
+    networks: [internal, default]
+
+networks:
+  internal:
+    internal: true
+
+volumes:
+  ow-data:

@@ -1,0 +1,33 @@
+[workspace]
+
+[package]
+name = "ops-app"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "OpenWatch: self-hosted server monitoring"
+
+# Read by `cargo bundle` (and mirrored in assets/Info.plist for a hand-made bundle).
+[package.metadata.bundle]
+name = "OpenWatch"
+identifier = "dev.openwatch.app"
+icon = ["assets/AppIcon.icns"]
+version = "0.1.0"
+category = "public.app-category.developer-tools"
+short_description = "Self-hosted server monitoring"
+copyright = "OpenWatch contributors"
+
+[dependencies]
+ops-types = { path = "../crates/ops-types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+gpui-kit = "0.13.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+# The collector token lives in the macOS Keychain. Elsewhere it stays in the config file (see src/config.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+gpui-kit = { version = "0.13.0", features = ["test-support"] }
